@@ -1,18 +1,35 @@
-# TillBloom • Stellar Testnet
+# TillBloom · Stellar Testnet
 
-An Indonesian coffee shop register for matching a Stellar USDC payment to a specific order. The merchant uses one browser and keeps inventory locally. The earlier Pi register supplied the catalog, cart and reporting UI. The Stellar invoice flow, memo matching and Horizon checks are new.
+A browser-based cash register for a small café. Two customers can order the same drink at the same price. TillBloom uses a unique Stellar text memo to identify which invoice a direct USDC payment settles. A verified order updates inventory and creates a printable receipt.
 
-## Run
+## Testnet evidence
 
-Serve dist over HTTPS or localhost with `python3 -m http.server 8080 -d dist`. Open http://localhost:8080. Run `node test.cjs` for offline payment checks. To refresh the bundled dependencies run `npm ci` and `npx esbuild vendor.js --bundle --minify --outfile=dist/vendor.js`.
+On 19 December 2026, a separate test client sent 1.5000000 test USDC for one Milk Coffee. Horizon returned success at ledger 6330701. After reloading, the register showed 17 cups remaining from 18 and one receipt.
 
-## Test checkout
+- [Payment on Horizon](https://horizon-testnet.stellar.org/transactions/b64c50f3321787e1b60c6c47c292d98c0b33210320d867544598d382474f1b12)
+- [Payment operation](https://horizon-testnet.stellar.org/transactions/b64c50f3321787e1b60c6c47c292d98c0b33210320d867544598d382474f1b12/operations)
+- Text memo `TB94ab9c38f7c64e5ab5513f69`
+- Test USDC issuer `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`
 
-1. Select a drink under Kasir and choose Buat invoice.
-2. Enter your public G address on Stellar Testnet. The receiving account needs an authorized USDC trustline with available capacity. The expected issuer is GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5.
-3. Choose Buat invoice QR. The QR encodes JSON for an invoice reader. In a separate Testnet wallet create a direct payment with the exact amount, asset, destination and text memo. Never enter signing keys in TillBloom.
-4. Paste the transaction hash and choose Verifikasi di Horizon. A match records a receipt, updates inventory and clears the pending invoice. Laporan lists receipts with Horizon links. A mismatch leaves the invoice open.
+The browser test relayed Horizon GET requests through curl and used the returned JSON unchanged. The payment was signed outside the register using disposable accounts. Testnet resets can remove ledger history. Do not send funds to the example account.
 
-## Boundaries
+## Run and verify
 
-One open invoice per browser. Local records can be edited or deleted and duplicate protection is local. Use one tab. No server ledger, mainnet support or automatic signing. Canceling an invoice only removes the local request. Use test assets only. A full merchant payment still needs to be demonstrated.
+Serve the bundled app with `python3 -m http.server 8080 -d dist` and open http://localhost:8080. Use localhost or HTTPS for secure browser APIs. No build or wallet connection is required to open the app.
+
+Run `node test.cjs` for 14 offline checks. For the recorded payment, use Node 24, curl, and `npm ci` followed by `node proof.cjs`. The proof script reads Horizon, checks the operation and memo, recomputes the transaction hash from the envelope, and verifies the source signature. It never signs or sends payments.
+
+To rebuild the browser dependencies after npm ci, run `npx esbuild vendor.js --bundle --minify --outfile=dist/vendor.js`.
+
+## Try a new order
+
+1. Choose a drink in Register and select Create invoice.
+2. Enter your Testnet public G address with an authorized test USDC trustline and enough capacity. Choose Create QR invoice.
+3. In a separate Testnet wallet send a direct USDC payment with the displayed amount, recipient and text memo. The QR encodes JSON for invoice readers. Manual entry works without a QR reader.
+4. Paste the transaction hash and choose Verify on Horizon. An unmatched payment leaves the order open. The receipt links to Horizon. Reopen it from Reports.
+
+## Scope
+
+Single device, one tab, one pending order. Local storage can be edited or erased. Duplicate detection is local. There is no server ledger, automatic signing or mainnet support. Canceling an invoice does not reverse a payment.
+
+The catalog, cart and report layout originated in a Pi prototype. Stellar-specific work includes USDC trustline validation, unique payment memos, persistent invoices, QR details, Horizon verification, receipt links and the proof script. AI tools assisted development and testing.
