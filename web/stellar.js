@@ -19,6 +19,7 @@ async function createInvoice(btn){
  let line=a.balances.find(b=>b.asset_code==='USDC'&&b.asset_issuer===issuer&&b.is_authorized)
  if(!line||Number(line.limit)-Number(line.balance)-Number(line.buying_liabilities)<bill().total/1000)throw Error('Check the test USDC trustline and receiving limit.')
  const pending={...bill(),to,memo:'TB'+crypto.randomUUID().replaceAll('-','').slice(0,24)}
+ if(!Number.isSafeInteger(pending.total)||pending.total>999999999999)throw Error('Split this order into smaller invoices.')
  if(!await commit('open',pending,s=>{s.address=to;s.pending=pending}))return
  d.close();render();showInvoice()
  }catch(e){msg.textContent=e.message;btn.disabled=false}
@@ -32,6 +33,7 @@ async function cancelInvoice(){
  if(confirm('Cancel the invoice? This will not reverse a transfer.')){if(await commit('cancel',{memo:data.pending.memo},s=>{delete s.pending})){cart={};d.close();render()}}
 }
 let checking=false
+const rejected=new Set()
 async function settle(b,h,t,ops){
  if(data.pending!==b||!matchInvoice(b,t,ops,h,sales))return false
  const sale={...b,hash:h,time:t.created_at}
@@ -52,20 +54,31 @@ async function checkPayment(manual=false){
  checking=true
  try{
   say('Checking Horizon…')
+  let hashes=[h]
   if(!manual){
-   let list=await read('/accounts/'+b.to+'/transactions?order=desc&limit=30')
-   let candidate=list._embedded.records.find(t=>t.successful&&t.memo_type==='text'&&t.memo===b.memo&&!sales.some(s=>s.hash===t.hash))
-   if(!candidate){say('Watching for payment · every 12 seconds');return}
-   h=candidate.hash
-   if(!/^[a-f0-9]{64}$/.test(h))throw Error('Invalid response')
+   const list=await read('/accounts/'+b.to+'/transactions?order=desc&limit=30')
+   hashes=matchingHashes(list._embedded.records,b,sales,rejected)
+   if(!hashes.length){say('Watching for payment · every 12 seconds');return}
   }
-  const path='/transactions/'+h
-  const [t,o]=await Promise.all([read(path),read(path+'/operations?limit=200')])
-  if(!await settle(b,h,t,o._embedded.records))say('No matching payment. Stock unchanged.')
+  let retry=false
+  for(const hash of hashes.slice(0,4)){
+   if(data.pending!==b)return
+   const path='/transactions/'+hash
+   try{
+    const [t,o]=await Promise.all([read(path),read(path+'/operations?limit=200')])
+    if(data.pending!==b)return
+    if(matchInvoice(b,t,o._embedded.records,hash,sales)){
+     await settle(b,hash,t,o._embedded.records)
+     return
+    }
+    if(t.hash===hash&&o._embedded.records.length)rejected.add(b.memo+hash)
+   }catch{retry=true}
+  }
+  say(retry?'Network delay. Retrying automatically.':'No matching payment. Stock unchanged.')
  }catch(e){say('Could not verify. Retrying automatically.')}finally{checking=false}
 }
 function watch(){
- if(!document.hidden&&data.pending)checkPayment()
+ if(!document.hidden&&data?.pending)checkPayment()
 }
 setInterval(watch,12000)
 document.addEventListener('visibilitychange',watch)

@@ -6,3 +6,10 @@ for(let x of [{amount:'1.4999999'},{to:'other'},{asset_issuer:'fake'},{asset_cod
 for(let x of [{successful:false},{memo:'other'},{memo_type:'id'},{hash:'other'}])assert(!ok(x))
 assert(!ok({},{},[{hash}]))
 console.log('14 checks passed')
+const {matchingHashes}=require('./web/check.js')
+const second='2'.repeat(64),newer={...t,hash:second}
+assert.deepEqual(matchingHashes([newer,t,t],i,[],new Set()),[second,hash])
+assert.deepEqual(matchingHashes([newer,t],i,[],new Set([i.memo+second])),[hash])
+assert.deepEqual(matchingHashes([newer,t],i,[{hash}],new Set()),[second])
+assert.deepEqual(matchingHashes([{...t,hash:'invalid'},{...t,memo:'other'}],i,[],new Set()),[])
+console.log('4 transaction selection checks passed')

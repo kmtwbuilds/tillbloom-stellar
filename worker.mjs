@@ -20,6 +20,8 @@ async function handle(req,env){
  if(!user)return reply({error:'Sign in to use the register.'},401)
  const db=env.DB
  const row=await db.prepare('SELECT revision,payload FROM registers WHERE owner=?').bind(user).first()
+ if(req.method==='GET'&&new URL(req.url).searchParams.get('since')===String(row?.revision||0))
+  return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}})
  const state=row?JSON.parse(row.payload):structuredClone(initial)
  const rev=row?.revision||0
  if(req.method==='GET')return reply({state,rev})

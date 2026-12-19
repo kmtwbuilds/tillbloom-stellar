@@ -23,11 +23,18 @@ On 19 December 2026, a separate test client sent 1.5000000 test USDC for one Mil
 
 The browser test relayed Horizon GET requests through curl and used the returned JSON unchanged. The payment was signed outside the register using disposable accounts. Testnet resets can remove ledger history. Do not send funds to the example account.
 
-## Run and verify
+## Changes in v0.5
+
+- The active private register checks for changes every eight seconds and when it comes back into view. A stale write is rejected. Refreshing a changed register clears an unsubmitted cart, so review the order again. Close open edit forms to accept incoming changes.
+- The payment watcher checks up to four candidates per pass within the latest 30 transactions. A wrong amount with the same memo no longer hides a valid payment. Use manual verification if the payment falls outside the window.
+- Reports retain the drink name from the time of sale even after a menu rename.
+- Two isolated browser contexts with phone and desktop viewports tested bidirectional updates against the built Worker using local SQLite. A live two-device test with an authenticated owner is still pending.
+
+## How to run
 
 Serve the bundled app with `python3 -m http.server 8080 -d web` and open http://localhost:8080. Use localhost or HTTPS for secure browser APIs. No build or wallet connection is required to open the app.
 
-Run `node worker-test.mjs` with Node 24 for 11 checks using in-memory SQLite and mocked Horizon responses. Run `node test.cjs` for 14 offline checks. For the recorded payment, use Node 24, curl, and `npm ci` followed by `node proof.cjs`. The proof script reads Horizon, checks the operation and memo, recomputes the transaction hash from the envelope, and verifies the source signature. It never signs or sends payments.
+Run `node worker-test.mjs` with Node 24 for 14 checks using in-memory SQLite and mocked Horizon responses. Run `node test.cjs` for 18 offline checks. For the recorded payment, use Node 24, curl, and `npm ci` followed by `node proof.cjs`. The proof script reads Horizon, checks the operation and memo, recomputes the transaction hash from the envelope, and verifies the source signature. It never signs or sends payments.
 
 To rebuild the browser dependencies after npm ci, run `npx esbuild vendor.js --bundle --minify --outfile=web/vendor.js`.
 
@@ -43,3 +50,7 @@ To rebuild the browser dependencies after npm ci, run `npx esbuild vendor.js --b
 The public demo uses a single device, one tab and one pending order. Local storage can be edited or erased. Duplicate detection is local. The private edition requires a trusted Sites identity header and D1 binding DB with the migration in drizzle. Build it with node build.mjs after configuring a Sites Worker manifest. Keep the identity header behind authenticated hosting. Local demo orders are separate and never uploaded. Neither edition signs transfers or uses mainnet. Canceling an invoice does not reverse a payment.
 
 The catalog, cart and report layout originated in a Pi prototype. Stellar-specific work includes USDC trustline validation, unique payment memos, persistent invoices, QR details, Horizon verification, receipt links and the proof script. AI tools assisted development and testing.
+
+## License
+
+Original TillBloom code is released under the [MIT License](LICENSE). Third-party dependencies retain their respective terms. See [bundled notices](web/licenses.txt).
