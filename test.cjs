@@ -1,4 +1,4 @@
-const {issuer,matchInvoice}=require('./dist/check.js'),assert=require('node:assert/strict')
+const {issuer,matchInvoice}=require('./web/check.js'),assert=require('node:assert/strict')
 const hash='1'.repeat(64),i={memo:'TB1',total:1500,to:'shop'},t={hash,memo_type:'text',memo:i.memo,successful:true},p={transaction_hash:hash,transaction_successful:true,type:'payment',to:'shop',from:'buyer',asset_code:'USDC',asset_issuer:issuer,amount:'1.5000000'}
 const ok=(a={},b={},s=[])=>matchInvoice(i,{...t,...a},[{...p,...b}],hash,s)
 assert(ok())
