@@ -22,7 +22,7 @@ async function handle(req,env){
  const row=await db.prepare('SELECT revision,payload FROM registers WHERE owner=?').bind(user).first()
  if(req.method==='GET'&&new URL(req.url).searchParams.get('since')===String(row?.revision||0))
   return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}})
- const state=row?JSON.parse(row.payload):structuredClone(initial)
+ const state=normalizeState(row?JSON.parse(row.payload):structuredClone(initial))
  const rev=row?.revision||0
  if(req.method==='GET')return reply({state,rev})
  if(req.method!=='POST'||req.headers.get('origin')!==new URL(req.url).origin||!req.headers.get('content-type')?.startsWith('application/json'))return reply({},403)
@@ -30,33 +30,34 @@ async function handle(req,env){
  const conflict=()=>reply({error:'Register changed on another device. Reload before retrying.'},409)
  if(rev!==version)return conflict()
  const bad=()=>reply({error:'Check the order, amount and invoice details.'},422)
- if(action==='edit'&&!state.pending){
+ if(action==='edit'&&!pendingInvoices(state).length){
   if(!integer(input.i,0,Math.min(state.products.length,199))||!validProduct(input.product))return bad()
   const {name,price,stock,type}=input.product
   state.products[input.i]={name,price,stock,type:type===1?1:2}
- }else if(action==='open'&&!state.pending){
-  if(!/^G[A-Z2-7]{55}$/.test(input.to)||!/^TB[a-f0-9]{24}$/.test(input.memo)||!Array.isArray(input.items)||!input.items.length)return bad()
-  const items=[],used=new Set()
+ }else if(action==='open'){
+  if(!/^G[A-Z2-7]{55}$/.test(input.to)||!/^TB[a-f0-9]{24}$/.test(input.memo)||pendingInvoices(state).some(x=>x.memo===input.memo)||state.sales.some(x=>x.memo===input.memo)||!Array.isArray(input.items)||!input.items.length)return bad()
+  const items=[],used=new Set(),reserved=reservedStock(state)
   let total=0,count=0
   for(const {i,q} of input.items){
    const p=state.products[i]
-   if(!integer(i,0,state.products.length-1)||used.has(i)||!integer(q,1,p.stock))return bad()
+   if(!integer(i,0,state.products.length-1)||used.has(i)||!integer(q,1,p.stock-(reserved.get(i)||0)))return bad()
    used.add(i);items.push({...p,i,q});total+=q*p.price;count+=q
   }
   if(total!==input.total||!Number.isSafeInteger(total)||total>999999999999)return bad()
   state.address=input.to
-  state.pending={items,total,count,to:input.to,memo:input.memo}
- }else if(action==='cancel'&&state.pending&&input.memo===state.pending.memo){
-  delete state.pending
- }else if(action==='pay'&&state.pending&&input.memo===state.pending.memo){
+  pendingInvoices(state).push({items,total,count,to:input.to,memo:input.memo})
+ }else if(action==='cancel'&&pendingInvoices(state).some(x=>x.memo===input.memo)){
+  state.pendingInvoices=pendingInvoices(state).filter(x=>x.memo!==input.memo)
+ }else if(action==='pay'&&pendingInvoices(state).some(x=>x.memo===input.memo)){
+  const invoice=pendingInvoices(state).find(x=>x.memo===input.memo)
   const h=input.hash
   if(!/^[a-f0-9]{64}$/.test(h))return bad()
   const url='/transactions/'+h
   const [t,ops]=await Promise.all([lookup(url),lookup(url+'/operations?limit=200')])
-  if(!matchInvoice(state.pending,t,ops._embedded.records,h,state.sales))return bad()
-  for(const x of state.pending.items)state.products[x.i].stock-=x.q
-  state.sales.push({...state.pending,hash:h,time:t.created_at})
-  delete state.pending
+  if(!matchInvoice(invoice,t,ops._embedded.records,h,state.sales))return bad()
+  for(const x of invoice.items)state.products[x.i].stock-=x.q
+  state.sales.push({...invoice,hash:h,time:t.created_at})
+  state.pendingInvoices=pendingInvoices(state).filter(x=>x.memo!==invoice.memo)
  }else return bad()
  const payload=JSON.stringify(state)
  if(new TextEncoder().encode(payload).length>1800000)return reply({error:'Demo storage limit reached. Export records before continuing.'},413)

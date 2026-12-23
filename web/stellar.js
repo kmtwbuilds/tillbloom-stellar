@@ -1,11 +1,10 @@
 const horizon='https://horizon-testnet.stellar.org'
 async function read(path){
  const res=await fetch(horizon+path,{signal:AbortSignal.timeout(15000),cache:'no-store'})
- if(!res.ok)throw Error(res.status===404?'No Testnet record yet. Check the address or hash and retry.':'Horizon is unavailable.')
- return res.json()
+ if(!res.ok)throw Error(res.status===404?'No Testnet record yet. Check the address or hash and retry.':res.status===429?'Horizon rate limit reached. Retrying automatically.':'Horizon is unavailable. Retrying automatically.')
+ try{return await res.json()}catch{throw Error('Horizon returned unreadable data. Retrying automatically.')}
 }
 function checkout(){
- if(data.pending)return showInvoice()
  modal('Testnet invoice','<p>Total <b>'+price(bill().total)+'</b></p><label>Merchant public address<input id=addr placeholder="G…" autocomplete=off></label><small>Stellar Testnet only. Use a receiving account with a test USDC trustline. Never enter a secret key.</small><p id=msg role=status></p><button class=primary onclick="createInvoice(this)">Create QR invoice</button>')
  $('#addr').value=data.address||''
 }
@@ -16,72 +15,83 @@ async function createInvoice(btn){
  try{
  let a=await read('/accounts/'+to)
  if(!d.open||!btn.isConnected)return
- let line=a.balances.find(b=>b.asset_code==='USDC'&&b.asset_issuer===issuer&&b.is_authorized)
- if(!line||Number(line.limit)-Number(line.balance)-Number(line.buying_liabilities)<bill().total/1000)throw Error('Check the test USDC trustline and receiving limit.')
+ let line=a.balances.find(b=>b.asset_code==='USDC'&&b.asset_issuer===issuer&&b.is_authorized!==false)
+ if(!line||Number(line.limit||0)-Number(line.balance||0)-Number(line.buying_liabilities||0)<bill().total/1000)throw Error('Check the test USDC trustline and receiving limit.')
  const pending={...bill(),to,memo:'TB'+crypto.randomUUID().replaceAll('-','').slice(0,24)}
  if(!Number.isSafeInteger(pending.total)||pending.total>999999999999)throw Error('Split this order into smaller invoices.')
- if(!await commit('open',pending,s=>{s.address=to;s.pending=pending}))return
- d.close();render();showInvoice()
+ if(pendingInvoices(data).some(x=>x.memo===pending.memo))throw Error('Invoice memo collision. Create the invoice again.')
+ if(!await commit('open',pending,s=>{s.address=to;pendingInvoices(s).push(pending)}))return
+ cart={};d.close();render();showInvoice(pending.memo)
  }catch(e){msg.textContent=e.message;btn.disabled=false}
 }
-function showInvoice(){
- let b=data.pending
- modal('Stellar Testnet','<center><h2>'+price(b.total)+'</h2><canvas style="max-width:100%;height:auto!important"></canvas></center><small>QR contains invoice JSON. In your Testnet wallet, copy the exact recipient, amount and text memo.</small><label>Recipient<input readonly value="'+b.to+'" onclick="this.select()"></label><label>Text memo<input readonly value="'+b.memo+'" onclick="this.select()"></label><details><summary>Test USDC issuer</summary>'+issuer+'</details><p id=msg role=status>Automatic matching is on.</p><details><summary>Check a hash manually</summary><label>Transaction hash<input id=tx placeholder="64 characters" autocomplete=off></label><button class=primary onclick="checkPayment(true)">Verify on Horizon</button></details><button style="margin-top:12px" onclick="cancelInvoice()">Cancel invoice</button>')
- qr($('canvas'),JSON.stringify({network:'Stellar Testnet',destination:b.to,amount:(b.total/1000).toFixed(3),asset:'USDC',issuer,memo_type:'text',memo:b.memo}),{width:208});watch()
+function invoiceByMemo(memo){return pendingInvoices(data).find(x=>x.memo===memo)}
+function showInvoice(memo){
+ let b=invoiceByMemo(memo)||pendingInvoices(data)[0]
+ if(!b)return
+ const uri=sep7PayUri(b)
+ modal('Stellar Testnet','<center><h2>'+price(b.total)+'</h2><canvas style="max-width:100%;height:auto!important"></canvas></center><small>SEP-7 payment QR for Stellar Testnet. If your wallet does not support SEP-7, copy the exact recipient, amount and text memo below.</small><label>SEP-7 payment URI<input readonly value="'+uri+'" onclick="this.select()"></label><label>Recipient<input readonly value="'+b.to+'" onclick="this.select()"></label><label>Text memo<input readonly value="'+b.memo+'" onclick="this.select()"></label><details><summary>Test USDC issuer</summary>'+issuer+'</details><p id=msg role=status>Automatic matching is on.</p><details><summary>Check a hash manually</summary><label>Transaction hash<input id=tx placeholder="64 characters" autocomplete=off></label><button class=primary onclick="checkPayment(\''+b.memo+'\',true)">Verify on Horizon</button></details><button style="margin-top:12px" onclick="cancelInvoice(\''+b.memo+'\')">Cancel invoice</button>')
+ qr($('canvas'),uri,{width:208});watch()
 }
-async function cancelInvoice(){
- if(confirm('Cancel the invoice? This will not reverse a transfer.')){if(await commit('cancel',{memo:data.pending.memo},s=>{delete s.pending})){cart={};d.close();render()}}
+async function cancelInvoice(memo){
+ if(confirm('Cancel the invoice? This will not reverse a transfer.')){if(await commit('cancel',{memo},s=>{s.pendingInvoices=pendingInvoices(s).filter(x=>x.memo!==memo)})){d.close();render()}}
 }
 let checking=false
 const rejected=new Set()
 async function settle(b,h,t,ops){
- if(data.pending!==b||!matchInvoice(b,t,ops,h,sales))return false
+ if(!invoiceByMemo(b.memo)||!matchInvoice(b,t,ops,h,sales))return false
  const sale={...b,hash:h,time:t.created_at}
  if(!await commit('pay',{memo:b.memo,hash:h},s=>{
   for(const x of b.items)s.products[x.i].stock-=x.q
-  s.sales.push(sale);delete s.pending
+  s.sales.push(sale);s.pendingInvoices=pendingInvoices(s).filter(x=>x.memo!==b.memo)
  }))return false
- cart={};if(d.open)d.close();render();receipt(sales.length-1)
+ if(d.open)d.close();render();receipt(sales.findIndex(s=>s.hash===h))
  return true
 }
-async function checkPayment(manual=false){
- const b=data.pending
- if(!b||busy||checking)return
+async function checkPayment(memo,manual=false){
+ const invoices=memo?[invoiceByMemo(memo)].filter(Boolean):pendingInvoices(data)
+ if(!invoices.length||busy||checking)return
  const status=$('#msg')||$('#pendingStatus')
  const say=s=>{if(status)status.textContent=s}
- let h=manual?$('#tx').value.trim().toLowerCase():''
- if(manual&&!/^[a-f0-9]{64}$/.test(h)){say('Enter a 64-character hexadecimal hash.');return}
+ let manualHash=manual?$('#tx').value.trim().toLowerCase():''
+ if(manual&&!/^[a-f0-9]{64}$/.test(manualHash)){say('Enter a 64-character hexadecimal hash.');return}
  checking=true
  try{
   say('Checking Horizon…')
-  let hashes=[h]
-  if(!manual){
-   const list=await read('/accounts/'+b.to+'/transactions?order=desc&limit=30')
-   hashes=matchingHashes(list._embedded.records,b,sales,rejected)
-   if(!hashes.length){say('Watching for payment · every 12 seconds');return}
+  let candidates
+  if(manual)candidates=[{memo:invoices[0].memo,hash:manualHash}]
+  else{
+   const recipients=[...new Set(invoices.map(x=>x.to))]
+   candidates=[]
+   for(const to of recipients){
+    const list=await read('/accounts/'+to+'/transactions?order=desc&limit=30')
+    candidates.push(...matchingCandidates(list._embedded.records,invoices.filter(x=>x.to===to),sales,rejected))
+   }
+   if(!candidates.length){say('Watching for payment · every 12 seconds');return}
   }
   let retry=false
-  for(const hash of hashes.slice(0,4)){
-   if(data.pending!==b)return
-   const path='/transactions/'+hash
+  for(const candidate of candidates.slice(0,8)){
+   const b=invoiceByMemo(candidate.memo)
+   if(!b)continue
+   const path='/transactions/'+candidate.hash
    try{
     const [t,o]=await Promise.all([read(path),read(path+'/operations?limit=200')])
-    if(data.pending!==b)return
-    if(matchInvoice(b,t,o._embedded.records,hash,sales)){
-     await settle(b,hash,t,o._embedded.records)
+    if(!invoiceByMemo(b.memo))continue
+    if(matchInvoice(b,t,o._embedded.records,candidate.hash,sales)){
+     await settle(b,candidate.hash,t,o._embedded.records)
      return
     }
-    if(t.hash===hash&&o._embedded.records.length)rejected.add(b.memo+hash)
+    if(t.hash===candidate.hash&&o._embedded.records.length)rejected.add(b.memo+candidate.hash)
    }catch{retry=true}
   }
   say(retry?'Network delay. Retrying automatically.':'No matching payment. Stock unchanged.')
- }catch(e){say('Could not verify. Retrying automatically.')}finally{checking=false}
+ }catch(e){say(e.message||'Could not verify. Retrying automatically.')}finally{checking=false}
 }
 function watch(){
- if(!document.hidden&&data?.pending)checkPayment()
+ if(!document.hidden&&data&&pendingInvoices(data).length)checkPayment()
 }
 setInterval(watch,12000)
 document.addEventListener('visibilitychange',watch)
+window.addEventListener('online',watch)
 function replay(){
  modal('Replay a test sale','<p>One Milk Coffee · 1.50 test USDC</p><p>Two orders can cost the same. Match the memo to identify the payment.</p><small>Recorded Stellar Testnet data · no wallet needed. This replay leaves your register unchanged.</small><p id=result role=status></p><button class=primary onclick="play(false)">Try a different memo</button><button class=primary onclick="play(true)">Match the original memo</button>')
 }

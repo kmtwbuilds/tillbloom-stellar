@@ -1,6 +1,6 @@
 let revision=0,busy=false,refreshing=false,ready=false
 function applyState(s,r){
- data=s;products=data.products;sales=data.sales;revision=r
+ data=normalizeState(s);products=data.products;sales=data.sales;revision=r
 }
 async function remote(body){
  const r=await fetch('/api/register'+(!body&&ready?'?since='+revision:''),body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})
@@ -78,7 +78,7 @@ async function refresh(){
   const latest=await remote()
   if(busy||revision!==before)return
   if(latest&&latest.rev>revision){
-   if(d.open&&!data.pending){
+   if(d.open&&!pendingInvoices(data).length){
     $('#mode').textContent='New data available · close the dialog to sync'
     return
    }
